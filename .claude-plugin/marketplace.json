@@ -1,0 +1,12 @@
+{
+  "name": "session-favorites",
+  "owner": { "name": "maksam07" },
+  "metadata": { "description": "Session Favorites for Claude Code: mark sessions with /fav, list and open them with /favs" },
+  "plugins": [
+    {
+      "name": "session-favorites",
+      "source": "./",
+      "description": "Mark Claude Code sessions as favorites with /fav and /unfav"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "session-favorites",
+  "displayName": "Session Favorites",
+  "version": "1.0.0",
+  "description": "Mark Claude Code sessions as favorites with /fav and /unfav: favorites get a \"* \" name prefix, show up in /resume when you type *, and /favs lists them by project and opens one",
+  "author": { "name": "maksam07" },
+  "homepage": "https://github.com/maksam07/session-favorites",
+  "repository": "https://github.com/maksam07/session-favorites",
+  "license": "MIT",
+  "keywords": ["sessions", "favorites", "resume", "pin", "bookmark"],
+  "engines": { "claude-code": ">=2.1.333" },
+  "userConfig": {
+    "close_current": {
+      "type": "boolean",
+      "title": "Close this session when a favorite opens elsewhere",
+      "description": "After /favs opens another project's favorite in a new terminal tab or window, end this session with /exit, as opening one of this project replaces the conversation",
+      "default": true
+    }
+  },
+  "network": { "hosts": [] }
+}
