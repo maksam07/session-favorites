@@ -29,10 +29,29 @@ Renaming keeps a favorite marked. A typed `/rename new name` on a favorite becom
 
 ## Install
 
+In a Claude Code session (2.1.337 or later):
+
+```
+/plugin install maksam07/session-favorites
+```
+
+Or from your shell, without starting a session:
+
+```
+claude plugin install session-favorites --marketplace maksam07/session-favorites
+```
+
+<details>
+<summary>Claude Code 2.1.333 to 2.1.336</summary>
+
+Add the marketplace first, then install the plugin from it:
+
 ```
 /plugin marketplace add maksam07/session-favorites
 /plugin install session-favorites@session-favorites
 ```
+
+</details>
 
 Requires Claude Code 2.1.333 or later. Built for Windows, macOS, Linux and WSL; so far tested live on Windows, and the automated tests run on Windows, macOS and Linux. Mods must be allowed: they are off under `disableAllHooks`, `--safe-mode`, `--bare`, or an organization's `allowManagedModsOnly`.
 
@@ -55,6 +74,7 @@ The plugin is a mod: code that Claude Code runs in its own process. Everything i
 - **Reads the session's name where `/resume` reads it.** To add or remove the prefix and to list favorites, it reads the last and the first 64 KiB of a favorite's transcript in `~/.claude/projects/` and the `custom-title.json` that `/rename` writes beside it, and takes the name records (`custom-title`, else the generated `ai-title`). It reads nothing else from the conversation and stores nothing from it.
 - **Renames sessions through the built-in `/rename`**, and adjusts the name you type in `/rename` as described above. A `/rename` line appears in the conversation when the plugin renames.
 - **Opens a favorite only when you pick one**: in place through the mods API that `/resume` uses, or by opening a `claude-cli://` or `claude://resume` link with the operating system's own handler. To open a link it runs one command: `Start-Process` in `powershell.exe` on Windows, with the link in the `SESSION_FAVORITES_URL` environment variable, `open` on macOS, and `xdg-open` on Linux and WSL. In Windows Terminal (where `WT_SESSION` is set) it runs `wt.exe -w 0 new-tab -d <folder> claude --resume <id>` instead. Otherwise it copies a resume command to the clipboard.
+- **Ends the current session with `/exit`** once a favorite of another project has opened in a new tab or window, as opening one of this project replaces the conversation. The `close_current` option in `/config` turns this off.
 - **Stores the favorites list** (session id, transcript path, session name, folder and your note) in the plugin's own store under the Claude Code configuration directory. `/favs` drops a favorite whose session was deleted, as `/resume` lists only sessions on disk.
 - **Leaves Claude Code's session cleanup alone.** A favorite is deleted after `cleanupPeriodDays` like any other session; the plugin reads that setting and the transcript's file time only to warn you.
 - **Makes no network requests.**
