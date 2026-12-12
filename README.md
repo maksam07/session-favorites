@@ -4,6 +4,8 @@ Mark Claude Code sessions as favorites so they are easy to find later: star a se
 
 Claude Code has no favorites in the `/resume` picker, so a session you want to return to gets buried under newer ones. This plugin marks favorites in their name and lists them by project.
 
+![The /favs pane lists favorite sessions of every project, grouped by project, with notes; a favorite of another project is selected](assets/favs.png)
+
 ## Commands
 
 | Command | What it does |
