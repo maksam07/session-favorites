@@ -1,7 +1,7 @@
 {
   "name": "session-favorites",
   "displayName": "Session Favorites",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Mark Claude Code sessions as favorites with /fav and /unfav: favorites get a \"* \" name prefix, show up in /resume when you type *, and /favs lists them by project and opens one",
   "author": { "name": "maksam07" },
   "homepage": "https://github.com/maksam07/session-favorites",

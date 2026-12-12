@@ -67,7 +67,7 @@ function setup(on: any, opts: { transcript?: string; favorites?: Record<string, 
     reads.push({ offset: start, length })
     return { value: { base64: base64Of(bytes.subarray(start, start + length)) } }
   })
-// The mod starts a process only to open a link; each run is recorded with the link it was given.
+  // The mod starts a process only to open a link; each run is recorded with the link it was given.
   on('process.run', ($: any, e: any) => {
     runs.push({ argv: [...e.argv], url: e.init?.env?.SESSION_FAVORITES_URL ?? '' })
     const fails = e.argv[0] === 'wt.exe' ? opts.tabFails : opts.linkFails
@@ -116,12 +116,12 @@ function setup(on: any, opts: { transcript?: string; favorites?: Record<string, 
 const named = (title: string) => jsonl([{ type: 'user', message: { content: 'hi' } }, { type: 'custom-title', customTitle: title, sessionId: ID }])
 
 test('/fav stores the session and prefixes its name, and starts no process', async ($, on) => {
-  const t = setup(on, { transcript: named('Мой чат') })
+  const t = setup(on, { transcript: named('My chat') })
   const answer = await command($, 'fav', '')
   expect(answer.text).toBe('Added to favorites.')
-  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Мой чат' })
+  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* My chat' })
   await t.clock.advance(200)
-  expect(t.renames).toEqual(['* Мой чат'])
+  expect(t.renames).toEqual(['* My chat'])
   expect(t.runs).toEqual([])
   expect(t.logs).toEqual([])
 })
@@ -153,13 +153,70 @@ function longTranscript(start: object[], end: object[]) {
   throw new Error('no padding puts the slice start inside a letter')
 }
 
-test('a long transcript is read only at its end, even where that slice starts inside a Cyrillic letter', async ($, on) => {
+test('a long transcript is read only at its end, and a Cyrillic name there is decoded whole', async ($, on) => {
   const { text, size } = longTranscript([], [{ type: 'custom-title', customTitle: 'Мой длинный чат', sessionId: ID }])
   const t = setup(on, { transcript: text })
   await command($, 'fav', '')
   await t.clock.advance(200)
   expect(t.renames).toEqual(['* Мой длинный чат'])
   expect(t.reads).toEqual([{ offset: size - EDGE, length: EDGE }])
+})
+
+// Names whose UTF-8 letters take two, three and four bytes, with right-to-left text, combining accents and surrogate pairs.
+const SCRIPTS: [string, string, string][] = [
+  ['Chinese', '修复购物车总价', '价'],
+  ['Japanese', 'チェックアウト画面の修正', 'ア'],
+  ['Hindi', 'भुगतान ठीक करें', 'क'],
+  ['Arabic', 'إصلاح صفحة الدفع', 'ب'],
+  ['French', 'Café crème, déjà vu', 'é'],
+  ['decomposed accent', 'Cafe\u0301 cre\u0300me', 'e\u0301'],
+  ['emoji', '🚀 Launch prep 🎉', '😀'],
+]
+
+// One transcript for each padding that puts the start of the end slice inside a letter of the filler; that letter sits in the partial first line, which is dropped, so these check decoding of the name rather than the cut itself.
+function boundaryTranscripts(filler: string, title: string) {
+  const enc = new TextEncoder()
+  const found: { text: string; size: number; pad: number }[] = []
+  for (let pad = 0; pad < 4; pad++) {
+    const middle = JSON.stringify({ type: 'user', message: { content: filler.repeat(40000) + 'x'.repeat(pad) } })
+    const text = middle + '\n' + jsonl([{ type: 'custom-title', customTitle: title, sessionId: ID }])
+    const bytes = enc.encode(text)
+    const b = bytes[bytes.length - EDGE]!
+    if (b >= 0x80 && b < 0xc0) found.push({ text, size: bytes.length, pad })
+  }
+  return found
+}
+
+for (const [script, title, filler] of SCRIPTS) {
+  const cases = boundaryTranscripts(filler, title)
+  test(`a ${script} filler puts the slice start inside a letter at least once`, () => {
+    expect(cases.length).toBeGreaterThan(0)
+  })
+  for (const { text, size, pad } of cases) {
+    test(`a ${script} name is decoded whole from the end slice (padding ${pad})`, async ($, on) => {
+      const t = setup(on, { transcript: text })
+      await command($, 'fav', '')
+      await t.clock.advance(200)
+      expect(t.reads).toEqual([{ offset: size - EDGE, length: EDGE }])
+      expect(t.renames).toEqual(['* ' + title])
+      expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* ' + title })
+    })
+  }
+}
+
+test('a note is cut at 200 code points, so an emoji at the cut is kept whole rather than halved', async ($, on) => {
+  const t = setup(on, { transcript: named('Notes') })
+  await command($, 'fav', 'a'.repeat(199) + '😀 and more')
+  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Notes', note: 'a'.repeat(199) + '😀' })
+})
+
+test('/favs <text> ignores case in Cyrillic and accented Latin, matches decomposed accents and finds Chinese text', async ($, on) => {
+  const favorites = { [ID]: fav('* here'), r: fav('* Кафе меню', SAME + 'r.jsonl'), f: fav('* Café crème', SAME + 'f.jsonl'), z: fav('* 修复购物车总价', SAME + 'z.jsonl'), d: fav('* Cre\u0300me bru\u0302le\u0301e', SAME + 'd.jsonl') }
+  setup(on, { favorites })
+  expect((await command($, 'favs', 'КАФЕ')).text).toBe('Opening Кафе меню.')
+  expect((await command($, 'favs', 'CAFÉ')).text).toBe('Opening Café crème.')
+  expect((await command($, 'favs', '购物车')).text).toBe('Opening 修复购物车总价.')
+  expect((await command($, 'favs', 'crème brûlée')).text).toBe('Opening Cre\u0300me bru\u0302le\u0301e.')
 })
 
 test('with no name near the end, the name comes from custom-title.json, as /resume reads it', async ($, on) => {
@@ -246,12 +303,12 @@ test('/favs prints a text list where no app draws, as in claude -p: this project
 })
 
 test('/fav <note> saves a note that /favs shows, and a later /fav with no text keeps it', async ($, on) => {
-  const t = setup(on, { transcript: named('Мой чат'), surfaces: [] })
+  const t = setup(on, { transcript: named('Billing fixes'), surfaces: [] })
   expect((await command($, 'fav', 'release checklist')).text).toBe('Added to favorites. Note: release checklist')
-  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Мой чат', note: 'release checklist' })
+  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Billing fixes', note: 'release checklist' })
   await command($, 'fav', '')
-  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Мой чат', note: 'release checklist' })
-  expect((await command($, 'favs', '')).text).toContain('1. Мой чат  · release checklist  (this session)')
+  expect(t.store.get(ID)).toEqual({ path: t.path, cwd: CWD, title: '* Billing fixes', note: 'release checklist' })
+  expect((await command($, 'favs', '')).text).toContain('1. Billing fixes  · release checklist  (this session)')
 })
 
 test('/favs <text> filters by name, note or folder and keeps the full-list numbers', async ($, on) => {

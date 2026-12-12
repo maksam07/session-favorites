@@ -36,6 +36,18 @@ Renaming keeps a favorite marked. A typed `/rename new name` on a favorite becom
 
 Requires Claude Code 2.1.333 or later. Built for Windows, macOS, Linux and WSL; so far tested live on Windows, and the automated tests run on Windows, macOS and Linux. Mods must be allowed: they are off under `disableAllHooks`, `--safe-mode`, `--bare`, or an organization's `allowManagedModsOnly`.
 
+The install may report that one option is not set yet: that is `close_current`, which already defaults to on, so nothing needs configuring.
+
+## Update
+
+Claude Code does not update plugins from third-party marketplaces on its own. To get a new version, run this in your shell:
+
+```
+claude plugin update session-favorites@session-favorites
+```
+
+Or open `/plugin`, select the `session-favorites` marketplace on the **Marketplaces** tab and choose **Update marketplace**, or turn on its auto-update there.
+
 ## What it does on your machine
 
 The plugin is a mod: code that Claude Code runs in its own process. Everything it does is listed here.

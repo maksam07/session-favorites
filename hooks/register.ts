@@ -256,10 +256,10 @@ async function ordered($: Api): Promise<Listing> {
   return { rows, gone }
 }
 
-// The favorites whose name, note or folder contains the text, case ignored.
+// The favorites whose name, note or folder contains the text, case ignored and accents compared in one Unicode form.
 function filtered(rows: Row[], text: string) {
-  const needle = text.toLowerCase()
-  return rows.filter((row) => [nameOf(row.id, row), row.note ?? '', row.cwd].some((field) => field.toLowerCase().includes(needle)))
+  const needle = text.normalize('NFC').toLowerCase()
+  return rows.filter((row) => [nameOf(row.id, row), row.note ?? '', row.cwd].some((field) => field.normalize('NFC').toLowerCase().includes(needle)))
 }
 
 // The list as text, for where no pane opens: the Desktop app, VS Code, or no app at all (claude -p).
@@ -333,7 +333,8 @@ export const register: Register = (on, options) => {
     try {
       const s = await current($)
       if (!s.path) return { text: 'This session is not saved to disk, so it cannot be a favorite.' }
-      const note = e.args.trim().slice(0, NOTE_MAX) || (await getFavorite($, s.id))?.note
+      // Cut by code point: a cut by UTF-16 unit can split an emoji and store half of it.
+      const note = Array.from(e.args.trim()).slice(0, NOTE_MAX).join('') || (await getFavorite($, s.id))?.note
       const title = await sessionTitle($, s.path)
       await $.store.set(s.id, { path: s.path, cwd: await $.session.cwd(), title: title ? withPrefix(title) : '', ...(note ? { note } : {}) })
       const saved = note ? ' Note: ' + note : ''
