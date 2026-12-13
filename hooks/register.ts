@@ -1,311 +1,69 @@
 // Session Favorites: /fav and /unfav mark a Claude Code session as a favorite, /favs lists and opens favorites.
 // A favorite's name starts with "* ", so typing * in the /resume picker lists the favorites.
-import type { EngineInterface, Register, RenderSurface } from 'claude-code'
-
-type Api = EngineInterface
-type Favorite = { path: string; title: string; cwd: string; note?: string }
-
-const PREFIX = '* '
-// How much of each end of a transcript is read for its name, as /resume reads the head and tail rather than the whole file.
-const EDGE_BYTES = 64 * 1024
-const NOTE_MAX = 200
-
-const withPrefix = (title: string) => (title.startsWith(PREFIX) ? title : PREFIX + title)
-const withoutPrefix = (title: string) => (title.startsWith(PREFIX) ? title.slice(PREFIX.length) : title)
-const nameOf = (id: string, fav: Favorite) => withoutPrefix(fav.title) || id.slice(0, 8)
-// Transcripts of one project share a folder, and $.session.load opens only sessions of the current project.
-const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, '')
-// claude --resume <id> finds a session from any folder, so the cd is left out when the project's folder is gone.
-const resumeCommand = (id: string, fav: Favorite, hasFolder = true) => (hasFolder ? 'cd "' + fav.cwd + '" && ' : '') + 'claude --resume ' + id
-// Documented: claude-cli://open starts Claude Code in a new terminal window, in cwd, with q typed into the prompt and never sent.
-const terminalLink = (id: string, fav: Favorite, hasFolder: boolean) => 'claude-cli://open?' + (hasFolder ? 'cwd=' + encodeURIComponent(fav.cwd) + '&' : '') + 'q=' + encodeURIComponent('/resume ' + id)
-// Not documented: the Claude Desktop app opens a Claude Code session with this link, found in the app by the oxsean/fav project.
-const desktopLink = (id: string) => 'claude://resume?session=' + encodeURIComponent(id)
-
-const DAY_MS = 24 * 60 * 60 * 1000
-// How close to Claude Code's cleanup a favorite gets before /favs warns about it.
-const WARN_DAYS = 7
-
-async function current($: Api) {
-  const id = await $.session.id()
-  const info = await $.session.info()
-  return { id, path: info.transcriptPath, platform: info.platform }
-}
-
-function asFavorite(value: unknown): Favorite | undefined {
-  const v = value as Partial<Favorite> | undefined
-  if (!v || typeof v.path !== 'string' || !v.path) return undefined
-  return { path: v.path, title: String(v.title ?? ''), cwd: String(v.cwd ?? ''), ...(typeof v.note === 'string' && v.note ? { note: v.note } : {}) }
-}
-
-// The store holds one key per favorite: the session id, with its transcript path, last known name, folder and the user's note.
-async function getFavorite($: Api, id: string) {
-  return asFavorite(await $.store.get(id))
-}
-
-async function favorites($: Api) {
-  const out: Array<Favorite & { id: string }> = []
-  for (const id of await $.store.keys()) {
-    const fav = asFavorite(await $.store.get(id))
-    if (fav) out.push({ id, ...fav })
-  }
-  return out
-}
-
-async function mtimeOf($: Api, path: string) {
-  try {
-    return (await $.fs.stat(path)).mtimeMs
-  } catch {
-    return undefined
-  }
-}
-
-// Claude Code deletes a transcript once its file time is older than cleanupPeriodDays, 30 unless set; this mod only warns about it.
-async function cleanupDays($: Api) {
-  const days = await $.settings.read({ key: 'cleanupPeriodDays' })
-  return typeof days === 'number' && days > 0 ? days : 30
-}
-
-function bytesOf(base64: string) {
-  const bin = atob(base64)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return bytes
-}
-
-// The last title records in the whole lines of a slice of a transcript; a slice that starts or ends mid-line drops that partial line.
-// Lines are cut at the newline byte, which never occurs inside a multi-byte UTF-8 character, so only whole lines are decoded.
-function titlesIn(bytes: Uint8Array, cutsStart: boolean, cutsEnd: boolean) {
-  const titles = { custom: '', ai: '' }
-  const from = cutsStart ? bytes.indexOf(10) + 1 : 0
-  const to = cutsEnd ? bytes.lastIndexOf(10) : bytes.length
-  if ((cutsStart && from === 0) || to <= from) return titles
-  for (const line of new TextDecoder().decode(bytes.subarray(from, to)).split('\n')) {
-    if (!line.includes('-title"')) continue
-    try {
-      const rec = JSON.parse(line)
-      if (rec.type === 'custom-title') titles.custom = rec.customTitle || ''
-      else if (rec.type === 'ai-title') titles.ai = rec.aiTitle || ''
-    } catch {
-      // not a JSON line, or a line that only mentions a title type
-    }
-  }
-  return titles
-}
-
-async function readSlice($: Api, path: string, offset: number) {
-  const { base64 } = await $.fs.read(path, { as: 'bytes', offset, length: EDGE_BYTES })
-  return bytesOf(base64)
-}
-
-// /rename also writes the name to custom-title.json in a folder named after the session, beside its transcript.
-async function savedTitle($: Api, path: string) {
-  try {
-    const saved = JSON.parse(await $.fs.read(path.replace(/\.jsonl$/, '') + '/custom-title.json'))
-    return typeof saved.customTitle === 'string' ? saved.customTitle : ''
-  } catch {
-    return ''
-  }
-}
-
-// The session name, found where /resume finds it: a custom-title record near the end of the transcript, where Claude Code writes the metadata again, else custom-title.json, else the records near the start.
-// A custom name wins over a generated one; empty when there is none.
-async function sessionTitle($: Api, path: string) {
-  let size: number
-  try {
-    size = (await $.fs.stat(path)).size
-  } catch {
-    return ''
-  }
-  const isLong = size > EDGE_BYTES
-  const tail = titlesIn(await readSlice($, path, Math.max(0, size - EDGE_BYTES)), isLong, false)
-  if (tail.custom) return tail.custom
-  const saved = await savedTitle($, path)
-  if (saved) return saved
-  const head = isLong ? titlesIn(await readSlice($, path, 0), false, true) : tail
-  return head.custom || tail.ai || head.ai
-}
-
-// Opens a link with the OS's own handler and says whether that worked, so the caller can fall back to copying a command.
-// The link goes through an environment variable, because on Windows its & would split a command line.
-async function openUrl($: Api, platform: string | undefined, url: string) {
-  const argv = platform === 'windows' ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process $env:SESSION_FAVORITES_URL'] : platform === 'macos' ? ['open', url] : ['xdg-open', url]
-  try {
-    return (await $.process.run(argv, { env: { SESSION_FAVORITES_URL: url }, timeoutMs: 15000 })).exitCode === 0
-  } catch {
-    return false
-  }
-}
-
-// In Windows Terminal, a new tab of the window the user is in (-w 0) runs claude --resume at once, where the link opens a new window.
-// Says whether it worked, so the caller can fall back to the link.
-async function openTab($: Api, id: string, fav: Favorite, hasFolder: boolean) {
-  if (!(await $.env.get('WT_SESSION'))) return false
-  const argv = ['wt.exe', '-w', '0', 'new-tab', ...(hasFolder ? ['-d', fav.cwd] : []), 'claude', '--resume', id]
-  try {
-    return (await $.process.run(argv, { timeoutMs: 15000 })).exitCode === 0
-  } catch {
-    return false
-  }
-}
-
-// The engine refuses $.command.run inside a command.run hook, which would wait on itself, so the rename runs on a zero-delay timer once the hook returns.
-function rename($: Api, name: string) {
-  $.clock.after(0, async () => {
-    try {
-      await $.command.run({ command: 'rename', args: name })
-    } catch (err) {
-      $.ui.log('rename failed: ' + String(err))
-    }
-  })
-}
-
-// $.session.load swaps the conversation the way /resume does, between turns, so it also runs once the hook returns.
-function open($: Api, id: string, fav: Favorite) {
-  $.clock.after(0, async () => {
-    try {
-      await $.session.load({ id })
-    } catch (err) {
-      $.ui.log('could not open it here (' + String(err) + '). In a shell, run: ' + resumeCommand(id, fav))
-    }
-  })
-}
-
-// The favorites store is the source of truth: the prefix goes on a favorite's name and comes off any other session's.
-// A rename from the /resume picker (Ctrl+R) raises no event, so this runs when a session is opened.
-async function sync($: Api) {
-  try {
-    const s = await current($)
-    if (!s.path) return
-    const fav = await getFavorite($, s.id)
-    const title = await sessionTitle($, s.path)
-    if (fav) await $.store.set(s.id, { ...fav, path: s.path, cwd: await $.session.cwd(), title: title ? withPrefix(title) : fav.title })
-    if (!title) return
-    const starred = title.startsWith(PREFIX)
-    if (fav && !starred) rename($, withPrefix(title))
-    else if (!fav && starred) rename($, withoutPrefix(title))
-  } catch (err) {
-    $.ui.log(String(err))
-  }
-}
-
-// The transcript moves with /cd, so after each turn a favorite's stored path follows it; /favs would otherwise take it for deleted.
-async function followMove($: Api) {
-  try {
-    const s = await current($)
-    const fav = await getFavorite($, s.id)
-    if (s.path && fav && fav.path !== s.path) await $.store.set(s.id, { ...fav, path: s.path, cwd: await $.session.cwd() })
-  } catch (err) {
-    $.ui.log(String(err))
-  }
-}
-
-// n is the favorite's /favs number, kept when a filter shows fewer; daysLeft is set only for a favorite the cleanup will reach within WARN_DAYS.
-type Row = Favorite & { id: string; n: number; isHere: boolean; isLocal: boolean; daysLeft?: number }
-type Listing = { rows: Row[]; gone: string[] }
-// Where a pick happens: whether a terminal runs the session, which app the user picked in, and the OS.
-type Where = { canSwap: boolean; surface: RenderSurface | null; platform: string | undefined }
+import type { EngineInterface as Api, Register, RenderSurface } from 'claude-code'
+import { sessionTitle } from './transcript'
+import { NOTE_MAX, PREFIX, current, followMove, getFavorite, nameOf, printable, rename, sync, unfavorite, withPrefix, withoutPrefix } from './favorites'
+import { KEEP_HINT, filtered, goneNote, listText, marks, noteOf, ordered, projectName } from './listing'
+import type { Listing, Row } from './listing'
+import { pick } from './opening'
+import type { Where } from './opening'
 
 const PANE = 'session-favorites'
 // What the open /favs pane shows; filled by the command, read by the pane's ui.render hook.
-let pane: Listing = { rows: [], gone: [] }
-// The close_current option: end this session once a favorite has opened in another terminal tab or window.
-let closesCurrent = true
+// The list lives in this module, so a reload of the plugin (an update, a /config change) empties it while the pane stays open: isFilled tells that apart from a list emptied by removals.
+let pane: Listing & { isFilled: boolean } = { rows: [], gone: [], isFilled: false }
+// The pane's search text; the key of the element holding the pane's focus ring; the favorite whose removal was asked once and waits for the second ask.
+let query = ''
+let focused: string | undefined
+let armed: string | undefined
+// How long a first ask to remove a favorite waits for the second.
+const ARM_MS = 10_000
+// Closes the /favs pane, whose list a typed /fav or /unfav, or /cd, has made stale.
+const closePane = ($: Api) => $.clock.after(0, () => $.ui.close({ id: PANE }).catch(() => {}))
+const noSuchNumber = (arg: string) => 'There is no favorite number ' + arg + '. Run /favs to see the list.'
 
-// A mod has no method that ends a session, so it runs the built-in /exit, on a timer for the same reason as the rename.
-function closeCurrent($: Api) {
-  $.clock.after(0, async () => {
-    try {
-      await $.command.run({ command: 'exit' })
-    } catch (err) {
-      $.ui.log('could not close this session: ' + String(err))
-    }
-  })
+// A favorite picked in the pane: by a press, a hotkey, or Enter in the search.
+// In the Desktop app only the app switches the conversation, so a favorite of this project opens through its link there too.
+async function openFromPane($: Api, row: Row, surface: RenderSurface, closesCurrent: boolean) {
+  const canSwap = (await $.session.surfaces()).includes('terminal')
+  const message = await pick($, row, { canSwap, atDesk: surface === 'terminal', surface, platform: (await current($)).platform, closesCurrent })
+  await $.ui.close({ id: PANE })
+  if (!row.isLocal || !canSwap) $.ui.toast(message)
 }
 
-const projectName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd
-const cleanupMark = (days: number) => (days <= 0 ? '  (deleted at the next cleanup)' : '  (cleanup in ' + days + (days === 1 ? ' day)' : ' days)'))
-const marks = (row: Row) => (row.isHere ? '  (this session)' : '') + (row.daysLeft === undefined ? '' : cleanupMark(row.daysLeft))
-const noteOf = (row: Row) => (row.note ? '  · ' + row.note : '')
-const goneNote = (gone: string[]) => 'Removed from favorites, their sessions were deleted: ' + gone.join(', ')
-const KEEP_HINT = 'A session the cleanup reaches is deleted; send a message in it to keep it longer.'
-
-// The favorites as they are on disk, in the order /favs shows and numbers them: this project first, then other projects by folder, each by name.
-// Like /resume, a session whose transcript is gone is not listed: it leaves the favorites and is named in gone.
-// A name changed elsewhere is read again.
-async function ordered($: Api): Promise<Listing> {
-  const s = await current($)
-  const keepMs = (await cleanupDays($)) * DAY_MS
-  const rows: Row[] = []
-  const gone: string[] = []
-  for (const { id, ...fav } of await favorites($)) {
-    const path = id === s.id && s.path ? s.path : fav.path
-    const mtime = await mtimeOf($, path)
-    if (mtime === undefined) {
-      await $.store.delete(id)
-      gone.push(nameOf(id, fav))
-      continue
-    }
-    const title = (await sessionTitle($, path)) || fav.title
-    if (title !== fav.title || path !== fav.path) await $.store.set(id, { ...fav, path, title })
-    const daysLeft = Math.ceil((mtime + keepMs - Date.now()) / DAY_MS)
-    rows.push({ ...fav, path, title, id, n: 0, isHere: id === s.id, isLocal: folderOf(path) === folderOf(s.path), ...(daysLeft <= WARN_DAYS ? { daysLeft } : {}) })
+// Removes a favorite from the open pane, asked twice by the Delete key in a terminal or by its remove button elsewhere.
+async function removeFromPane($: Api, row: Row) {
+  try {
+    await unfavorite($, row.id)
+    pane = { ...pane, rows: pane.rows.filter((r) => r.id !== row.id) }
+    $.ui.invalidate('ui.render')
+    $.ui.toast('Removed ' + nameOf(row.id, row) + ' from favorites.')
+  } catch (err) {
+    $.ui.log('could not remove ' + nameOf(row.id, row) + ': ' + String(err))
   }
-  rows.sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.cwd.localeCompare(b.cwd) || nameOf(a.id, a).localeCompare(nameOf(b.id, b)))
-  rows.forEach((row, i) => (row.n = i + 1))
-  return { rows, gone }
 }
 
-// The favorites whose name, note or folder contains the text, case ignored and accents compared in one Unicode form.
-function filtered(rows: Row[], text: string) {
-  const needle = text.normalize('NFC').toLowerCase()
-  return rows.filter((row) => [nameOf(row.id, row), row.note ?? '', row.cwd].some((field) => field.normalize('NFC').toLowerCase().includes(needle)))
-}
-
-// The list as text, for where no pane opens: the Desktop app, VS Code, or no app at all (claude -p).
-function listText({ rows, gone }: Listing, surface: RenderSurface | null) {
-  // Grouped by project as the pane is; a blank line after each heading keeps a Markdown renderer from joining it to the list.
-  const groups: string[] = []
-  for (const [i, row] of rows.entries()) {
-    const line = row.n + '. ' + nameOf(row.id, row) + noteOf(row) + marks(row)
-    if (i > 0 && rows[i - 1]!.cwd === row.cwd) groups[groups.length - 1] += '\n' + line
-    else groups.push(projectName(row.cwd) + (row.isLocal ? '  (this project)' : '') + '  ·  ' + row.cwd + '\n\n' + line)
+// Asks to remove a favorite from the pane: the first ask arms it, the next one in a row removes it.
+function askRemove($: Api, row: Row) {
+  if (armed !== row.id) {
+    armed = row.id
+    $.ui.invalidate('ui.render')
+    // A first ask left waiting expires, so a second one much later asks again rather than removing.
+    $.clock.after(ARM_MS, () => {
+      if (armed !== row.id) return
+      armed = undefined
+      $.ui.invalidate('ui.render')
+    })
+    return
   }
-  const notes = [...(gone.length ? [goneNote(gone)] : []), ...(rows.some((r) => r.daysLeft !== undefined) ? [KEEP_HINT] : [])]
-  const how = surface === 'desktop' ? 'Open one with /favs <number>, or filter the list with /favs <text>.' : 'Get the command that opens one in a terminal with /favs <number>, or filter the list with /favs <text>.' + (surface ? ' In this app, open sessions from its session list.' : '')
-  // Claude Code puts the plugin's name before a command's text, so a heading takes that line and the list starts on its own.
-  return ['Favorite sessions:', ...groups, ...notes, how].join('\n\n')
-}
-
-// Opens a favorite: in place for one of this project in a terminal, in a new terminal window for another project, in the Desktop app there.
-// Where none of that works, it copies the command that opens the favorite from a terminal, as /resume does for another project.
-async function pick($: Api, row: Row, where: Where) {
-  if (row.isHere) return 'That is this session.'
-  const name = nameOf(row.id, row)
-  if (row.isLocal && where.canSwap) {
-    open($, row.id, row)
-    return 'Opening ' + name + '.'
-  }
-  const hasFolder = (await mtimeOf($, row.cwd)) !== undefined
-  const closing = closesCurrent ? ' Closing this session.' : ''
-  if (where.canSwap && where.platform === 'windows' && (await openTab($, row.id, row, hasFolder))) {
-    if (closesCurrent) closeCurrent($)
-    return 'Opened ' + name + ' in a new Windows Terminal tab.' + closing
-  }
-  if (where.canSwap && (await openUrl($, where.platform, terminalLink(row.id, row, hasFolder)))) {
-    if (closesCurrent) closeCurrent($)
-    return 'Opened a new terminal' + (hasFolder ? ' in ' + row.cwd : '') + ' with /resume typed in: press Enter there to open ' + name + '.' + closing
-  }
-  if (where.surface === 'desktop' && (await openUrl($, where.platform, desktopLink(row.id)))) return 'Opening ' + name + ' in Claude Desktop.'
-  const cmd = resumeCommand(row.id, row, hasFolder)
-  const copied = (await $.ui.copy(where.surface ? { text: cmd, surface: where.surface } : { text: cmd })).isCopied
-  const why = where.canSwap ? ' is in another project, so it opens from a shell. ' : ' opens from this app\'s session list, or from a terminal. '
-  const folderNote = hasFolder ? '' : 'Its folder ' + row.cwd + ' is gone, so the command opens it from any folder. '
-  return name + why + folderNote + (copied ? 'Copied to the clipboard: ' : 'Run: ') + cmd
+  armed = undefined
+  // A key hook gets 50 ms, so the removal runs on a timer.
+  $.clock.after(0, () => removeFromPane($, row))
 }
 
 export const register: Register = (on, options) => {
-  closesCurrent = options.close_current !== false
+  // The close_current option, passed to each pick.
+  const closesCurrent = options.close_current !== false
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'fav', description: 'Add this session to favorites, with an optional note: its name gets a "* " prefix', argumentHint: '[note]' })
     await $.command.register({ name: 'unfav', description: 'Remove this session, or the favorite with that /favs number, from favorites', argumentHint: '[number]' })
@@ -329,6 +87,15 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // /cd moves the transcript at once, and the session may end before any turn runs, which would leave the favorite pointing at a file that is gone.
+  on('command.run', { command: 'cd' }, async ($, e, next) => {
+    const result = await next(e)
+    $.clock.after(0, () => followMove($))
+    // The pane's marks (this project) belong to the project it was opened in.
+    closePane($)
+    return result
+  }).catch(($, e, next) => next(e))
+
   on('command.run', { command: 'fav' }, async ($, e) => {
     try {
       const s = await current($)
@@ -336,10 +103,11 @@ export const register: Register = (on, options) => {
       // Cut by code point: a cut by UTF-16 unit can split an emoji and store half of it.
       const note = Array.from(e.args.trim()).slice(0, NOTE_MAX).join('') || (await getFavorite($, s.id))?.note
       const title = await sessionTitle($, s.path)
-      await $.store.set(s.id, { path: s.path, cwd: await $.session.cwd(), title: title ? withPrefix(title) : '', ...(note ? { note } : {}) })
+      await $.store.set(s.id, { path: s.path, cwd: await $.session.root(), title: title ? withPrefix(title) : '', ...(note ? { note } : {}) })
       const saved = note ? ' Note: ' + note : ''
       if (!title) return { text: 'Added to favorites.' + saved + ' The session has no name yet: name it with /rename <name> and the "* " prefix is added.' }
       if (!title.startsWith(PREFIX)) rename($, withPrefix(title))
+      closePane($)
       return { text: 'Added to favorites.' + saved }
     } catch (err) {
       return { text: String(err) }
@@ -351,19 +119,28 @@ export const register: Register = (on, options) => {
       const s = await current($)
       const arg = e.args.trim()
       if (arg) {
-        const n = Number(arg)
-        const row = Number.isInteger(n) ? (await ordered($)).rows.find((r) => r.n === n) : undefined
-        if (!row) return { text: 'There is no favorite number ' + arg + '. Run /favs to see the list.' }
+        const { rows, gone } = /^\d+$/.test(arg) ? await ordered($) : { rows: [], gone: [] }
+        const lead = gone.length ? goneNote(gone) + '\n\n' : ''
+        const row = rows.find((r) => r.n === Number(arg))
+        if (!row) return { text: lead + noSuchNumber(arg) }
         if (!row.isHere) {
-          await $.store.delete(row.id)
-          // A mod renames only the session it runs in, so the other session's prefix comes off when it is next opened.
-          return { text: 'Removed ' + nameOf(row.id, row) + ' from favorites. Its "* " prefix goes away when you next open it.' }
+          const name = nameOf(row.id, row)
+          // Numbers move when the list changes after the last /favs, so the person sees which favorite the number means now before it goes.
+          let answer: string
+          try {
+            answer = await $.ui.ask('Remove "' + name + '" (' + printable(row.cwd) + ') from favorites?', { header: 'Unfavorite', options: ['Remove', 'Keep'] })
+          } catch (err) {
+            return { text: 'Nothing removed: removing a favorite by number needs a yes in a dialog, and none could be shown or it was closed (' + String(err) + ').' }
+          }
+          if (answer !== 'Remove') return { text: 'Kept ' + name + ' in favorites.' }
+          await unfavorite($, row.id)
+          closePane($)
+          return { text: 'Removed ' + name + ' from favorites. Its "* " prefix goes away when you next open it.' }
         }
       }
-      await $.store.delete(s.id)
-      const title = s.path ? await sessionTitle($, s.path) : ''
-      if (title.startsWith(PREFIX)) rename($, withoutPrefix(title))
-      return { text: 'Removed from favorites.' }
+      const { wasFavorite, starred } = await unfavorite($, s.id)
+      closePane($)
+      return { text: wasFavorite ? 'Removed from favorites.' : 'This session is not a favorite.' + (starred ? ' Its "* " prefix is removed.' : '') }
     } catch (err) {
       return { text: String(err) }
     }
@@ -379,10 +156,10 @@ export const register: Register = (on, options) => {
       const surfaces = await $.session.surfaces()
       // The Desktop app and VS Code swap the conversation themselves; a session a terminal runs lets the mod do it, even while a phone also shows it.
       const canSwap = surfaces.includes('terminal')
-      const where: Where = { canSwap, surface: canSwap ? 'terminal' : surfaces[0] ?? null, platform: (await current($)).platform }
+      const where: Where = { canSwap, atDesk: e.origin?.kind === 'composer', surface: canSwap ? 'terminal' : surfaces[0] ?? null, platform: (await current($)).platform, closesCurrent }
       if (/^\d+$/.test(arg)) {
         const row = rows.find((r) => r.n === Number(arg))
-        return { text: lead + (row ? await pick($, row, where) : 'There is no favorite number ' + arg + '. Run /favs to see the list.') }
+        return { text: lead + (row ? await pick($, row, where) : noSuchNumber(arg)) }
       }
       if (arg) {
         const found = filtered(rows, arg)
@@ -390,13 +167,21 @@ export const register: Register = (on, options) => {
         if (found.length === 1) return { text: lead + (await pick($, found[0]!, where)) }
         listing = { rows: found, gone }
       }
-      // The pane pays off only where a pick opens the session in place; elsewhere the list goes into the conversation.
-      if (!canSwap) return { text: listText(listing, where.surface) }
-      pane = listing
+      // The list is shown to the person only: it names every project's folders and notes, which the model has no use for.
+      const asText = { text: listText(listing, where.surface), isTextDisplayOnly: true as const }
+      // A pane pays off where a pick opens the session: in a terminal in place, in the Desktop app through its link; VS Code and claude -p get the text.
+      if (!canSwap && where.surface !== 'desktop') return asText
+      pane = { ...listing, isFilled: true }
+      query = ''
+      focused = undefined
+      armed = undefined
       // A pane left open by an earlier /favs keeps its old drawing until it is asked to draw again.
       $.ui.invalidate('ui.render')
-      await $.ui.open({ id: PANE, title: 'Favorites', focus: true, closeOnEscape: true })
-      return {}
+      const opened = await $.ui.open({ id: PANE, title: 'Favorites', focus: true, closeOnEscape: true })
+      if (opened.isPlaced) return {}
+      // An open pane nobody can see would wait for a surface; the text shows the list now instead.
+      await $.ui.close({ id: PANE })
+      return asText
     } catch (err) {
       return { text: String(err) }
     }
@@ -405,44 +190,96 @@ export const register: Register = (on, options) => {
   // The /favs pane: one group per project with a bold name and a dim folder, one button per favorite.
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const children = []
+    if (!pane.isFilled) return Box({ flexDirection: 'column', children: [Text({ dimColor: true, children: ['The plugin reloaded since this list was drawn. Run /favs again. Esc: close'] })] })
     if (pane.gone.length) children.push(Text({ dimColor: true, children: [goneNote(pane.gone)] }), Text({ children: [' '] }))
+    // Typing filters at once, by name, note or folder as /favs <text> does; the numbers stay those of the whole list.
+    const shown = query ? filtered(pane.rows, query) : pane.rows
+    children.push(
+      Input({
+        key: 'search',
+        placeholder: 'Search by name, note or folder, or type a number',
+        value: query,
+        submitLabel: 'open first',
+        autoFocus: true,
+        onInput: (value) => {
+          query = value
+          armed = undefined
+          $.ui.invalidate('ui.render')
+        },
+        // Enter opens the favorite with that number, as /favs <number> does, which reaches 10 and up too; after other text, the first favorite shown.
+        onSubmit: async (value, press) => {
+          const first = /^\d+$/.test(value.trim()) ? pane.rows.find((r) => r.n === Number(value.trim())) : (value ? filtered(pane.rows, value) : pane.rows).find((r) => !r.isHere)
+          if (first && !first.isHere) await openFromPane($, first, press.surface, closesCurrent)
+        },
+      }),
+      Text({ children: [' '] }),
+    )
+    if (pane.rows.length === 0) children.push(Text({ dimColor: true, children: ['No favorites left.'] }))
+    else if (shown.length === 0) children.push(Text({ dimColor: true, children: ['No favorite has "' + printable(query) + '" in its name, note or folder.'] }))
     let group: string | undefined
-    let isFirstButton = true
-    for (const row of pane.rows) {
+    for (const row of shown) {
       if (row.cwd !== group) {
         if (group !== undefined) children.push(Text({ children: [' '] }))
-        children.push(Text({ bold: true, children: [projectName(row.cwd) + (row.isLocal ? '  (this project)' : '')] }))
-        children.push(Text({ dimColor: true, children: [row.cwd] }))
+        children.push(Text({ bold: true, wrap: 'truncate', children: [printable(projectName(row.cwd)) + (row.isLocal ? '  (this project)' : '')] }))
+        // Folders of one parent differ at their tail, so a narrow pane cuts the start (Desktop and VS Code always cut the end).
+        children.push(Text({ dimColor: true, wrap: 'truncate-start', children: [printable(row.cwd)] }))
         group = row.cwd
       }
       const label = nameOf(row.id, row) + noteOf(row) + marks(row)
-      if (row.isHere) {
-        children.push(Text({ dimColor: true, children: [row.n + ': ' + label] }))
+      const byKey = e.surface === 'terminal'
+      const open = Button({
+        key: 'fav-' + row.id,
+        // A plain Button shows its number only through a hotkey, and hotkeys stop at 9.
+        label: (row.n > 9 ? row.n + ': ' : '') + label + (byKey && armed === row.id ? '  · Delete again to remove' : ''),
+        plain: true,
+        ...(row.n <= 9 ? { hotkey: String(row.n) } : {}),
+        onPress: (press) => (row.isHere ? $.ui.toast('That is this session.') : openFromPane($, row, press.surface, closesCurrent)),
+      })
+      if (byKey) {
+        children.push(open)
         continue
       }
-      children.push(
-        Button({
-          key: 'fav-' + row.id,
-          label,
-          plain: true,
-          ...(row.n <= 9 ? { hotkey: String(row.n) } : {}),
-          ...(isFirstButton ? { autoFocus: true as const } : {}),
-          onPress: async (press) => {
-            const message = await pick($, row, { canSwap: true, surface: press.surface, platform: (await current($)).platform })
-            await $.ui.close({ id: PANE })
-            if (!row.isLocal) $.ui.toast(message)
-          },
-        }),
-      )
-      isFirstButton = false
+      // The first press arms the button and the second removes, so one stray press removes nothing.
+      const remove = Button({
+        key: 'unfav-' + row.id,
+        label: armed === row.id ? 'press again to remove' : 'remove',
+        plain: true,
+        onPress: () => askRemove($, row),
+      })
+      children.push(Box({ flexDirection: 'row', gap: 2, children: [open, remove] }))
     }
     children.push(Text({ children: [' '] }))
     if (pane.rows.some((r) => r.daysLeft !== undefined)) children.push(Text({ dimColor: true, children: [KEEP_HINT] }))
-    children.push(Text({ dimColor: true, children: ['Enter or a number: open · another project opens in a new terminal · Esc: close'] }))
+    const how = e.surface === 'terminal' ? 'Type to search, or a number and Enter · arrows to the list, where a number opens · Delete twice: remove' : 'Type to search, or a number and Enter · click to open'
+    children.push(Text({ dimColor: true, children: [how + ' · Esc: close'] }))
     return Box({ flexDirection: 'column', children })
+  }).catch(($, e, next) => {
+    if (e.requestId !== PANE) return next(e)
+    // A pane has no drawing of its own to fall back to: without this it would open blank.
+    return $.ui.resolve(e).Text({ dimColor: true, children: ['The favorites could not be drawn here. Close this pane with Esc.'] })
   })
+
+  // Which element holds the pane's focus ring, for the Delete key; moving off an armed favorite disarms it.
+  on('ui.focus', async ($, e, next) => {
+    if (e.requestId === PANE) {
+      focused = e.element
+      if (armed && focused !== 'fav-' + armed && focused !== 'unfav-' + armed) {
+        armed = undefined
+        $.ui.invalidate('ui.render')
+      }
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Delete (or Backspace) on a selected favorite asks to remove it, and a second one removes it; in the search it edits the text as usual.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: ['delete', 'backspace'] }, async ($, e, next) => {
+    const row = focused?.startsWith('fav-') ? pane.rows.find((r) => 'fav-' + r.id === focused) : undefined
+    if (!row) return next(e)
+    askRemove($, row)
+    return {}
+  }).catch(($, e, next) => next(e))
 
   // A typed /rename keeps the prefix on a favorite and drops it elsewhere; this mod's own deferred renames pass untouched.
   on('command.run', { command: 'rename' }, async ($, e, next) => {
