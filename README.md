@@ -25,14 +25,14 @@ In the Claude Desktop app, only the app itself can switch the conversation, so a
 
 You can also find favorites in the built-in session picker: open `/resume`, or start with `claude -r`, and type `*`. The picker's search keeps only the sessions whose name contains it. Or start straight with `claude -r "*"`, the quotes keeping your shell from expanding the `*`.
 
-To open the `/favs` pane straight from a shell, run `claude "/favs"`. The session it starts in is never saved, since Claude Code writes a session to disk only once a message is sent, so nothing empty is left in `/resume` whichever favorite you pick. A short command for it, in PowerShell's `$PROFILE` or in `~/.bashrc`:
+To open the `/favs` pane straight from a shell, run `claude "/favs"`. In Git Bash, run `MSYS_NO_PATHCONV=1 claude "/favs"`. The session it starts in is never saved, since Claude Code writes a session to disk only once a message is sent, so nothing empty is left in `/resume` whichever favorite you pick. A short command for it, in PowerShell's `$PROFILE` or in `~/.bashrc`:
 
 ```
 function favs { claude "/favs" }
 ```
 
 ```
-alias favs='claude "/favs"'
+alias favs='MSYS_NO_PATHCONV=1 claude "/favs"'
 ```
 
 Renaming keeps a favorite marked. A typed `/rename new name` on a favorite becomes `* new name`, and a `/rename` with no name is refused on a favorite, because a generated name could not carry the prefix. A name changed elsewhere, such as with Ctrl+R in the `/resume` picker, gets its prefix back when you open the session. On a session that is not a favorite, a typed `* ` prefix is dropped, so the `*` search lists only real favorites. A session that already has the prefix but is missing from the list, as after a reinstall, becomes a favorite again when you open it.
