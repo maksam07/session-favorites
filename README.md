@@ -4,7 +4,7 @@ Mark Claude Code sessions as favorites so they are easy to find later: star a se
 
 The `/resume` picker has no favorites of its own, so a session you want to return to gets buried under newer ones.
 
-![The /favs pane, with a search field at the top, lists favorite sessions of every project, grouped by project, with notes; a favorite of another project is selected](assets/favs.png)
+![The /favs pane, with a search field at the top, lists favorite sessions of every project, grouped by project, with last message dates and notes; a favorite of another project is selected](assets/favs.png)
 
 ## Commands
 

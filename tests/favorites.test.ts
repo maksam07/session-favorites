@@ -922,10 +922,10 @@ const load = async ($: any, t: any, e: object = { id: ID }) => {
   await t.clock.advance(1000)
 }
 
-test('a date has its day, month, full year, hour and minute as the region of the computer orders them, and no seconds', () => {
+test('a date has its day, month, full year, hour and minute as the region of the computer orders them, with no seconds and no comma', () => {
   const at = new Date(2026, 10, 23, 9, 5, 47)
   expect(dateText(at.getTime()).match(/\d+/g)!.sort()).toEqual(['05', '09', '11', '2026', '23'])
-  expect(dateText(at.getTime())).toStartWith(at.toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }))
+  expect(dateText(at.getTime())).toStartWith(at.toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }) + ' ')
 })
 
 test('a favorite shows after its name when its last message was said, not when its file was last written', async ($, on) => {

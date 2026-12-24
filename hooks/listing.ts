@@ -23,7 +23,8 @@ export type Row = Favorite & { id: string; n: number; isHere: boolean; isLocal: 
 export type Listing = { rows: Row[]; gone: string[] }
 
 // In digits only, since month names would come in the language of the computer's region.
-export const dateText = (ms: number) => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+// Date and time are formatted apart, since together many regions put a comma between them.
+export const dateText = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }) + ' ' + new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 
 const projectName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd
 const cleanupMark = (days: number) => (days <= 0 ? '  (deleted at the next cleanup)' : '  (cleanup in ' + days + (days === 1 ? ' day)' : ' days)'))
