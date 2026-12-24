@@ -2,7 +2,7 @@
 
 Mark Claude Code sessions as favorites so they are easy to find later: star a session with `/fav`, find it in `/resume` by typing `*`, and open any favorite of any project with `/favs`.
 
-Claude Code has no favorites in the `/resume` picker, so a session you want to return to gets buried under newer ones. This plugin marks favorites in their name and lists them by project.
+The `/resume` picker has no favorites of its own, so a session you want to return to gets buried under newer ones.
 
 ![The /favs pane, with a search field at the top, lists favorite sessions of every project, grouped by project, with notes; a favorite of another project is selected](assets/favs.png)
 
@@ -10,32 +10,71 @@ Claude Code has no favorites in the `/resume` picker, so a session you want to r
 
 | Command | What it does |
 | :- | :- |
-| `/fav [note]` | Adds the current session to favorites. Its name gets a `* ` prefix. A note, if you give one, shows in `/favs`; `/fav <note>` on a favorite changes its note. |
-| `/unfav` | Removes the current session from favorites and takes the prefix off its name. |
-| `/unfav <number>` | Removes the favorite with that `/favs` number without opening it, after asking you to confirm which favorite that number is now. Its prefix comes off when you next open that session. |
-| `/favs` | Opens a pane with your favorites from every project, grouped by project, the current one first. Type to filter the list by name, note or folder, and Enter opens the first match; type a favorite's number and Enter to open that one. In a terminal, the arrow keys move down to the list, where Enter or a favorite's number opens it; in the Desktop app, click a favorite. To take a favorite out of favorites, select it and press Delete twice in a terminal, or press its `remove` twice in the Desktop app. Esc closes the pane. Where no pane can open, it prints the same list as text, shown to you and kept out of what the model reads. |
-| `/favs <number>` | Opens that favorite. One of the current project opens in place of the current conversation, as `/resume` does. One of another project opens in a new tab of the current window in Windows Terminal, resumed at once; elsewhere in a new terminal window, in its folder, with `/resume <id>` typed in for you to press Enter. Once it has opened, this session ends with `/exit`, as opening one of this project replaces the conversation; turn that off with the plugin's `close_current` option in `/config`. |
-| `/favs <text>` | Lists only the favorites whose name, note or folder contains the text, with their `/favs` numbers; when exactly one matches, opens it. |
+| `/fav [note]` | Adds this session to favorites and puts `* ` before its name, or does so later, once the session has a name. A note of up to 200 characters shows in `/favs`; run `/fav <note>` again to change it. |
+| `/unfav` | Removes this session from favorites and takes the `* ` off its name. |
+| `/unfav <number>` | Removes the favorite with that `/favs` number, after asking you to confirm. Its `* ` comes off when you next open that session. |
+| `/favs` | Opens a pane with your favorites from every project. |
+| `/favs <number>` | Opens that favorite. Numbers change as sessions are used, so take one from a list you have just opened. |
+| `/favs <text>` | Lists the favorites whose name, note or folder contains the text, or opens the only one. Put a tag such as `#shop` in your notes, and `/favs #shop` finds them. |
 
-A favorite of another project opens through Claude Code's documented [`claude-cli://` link](https://code.claude.com/docs/en/deep-links), which needs the link handler that Claude Code registers once you have sent a message in an interactive session. A pick made from a phone or the web over Remote Control opens no window on the computer and leaves the session open. Where the link cannot open, or for such a pick, the plugin copies a command to the clipboard instead: `Set-Location -LiteralPath '<folder>'; claude --resume <id>` for PowerShell on Windows, `cd '<folder>' && claude --resume <id>` elsewhere, or `claude --resume <id>` if that folder is gone.
+## The `/favs` pane
 
-`/favs` also tells you when Claude Code's cleanup is near: a favorite that `cleanupPeriodDays` (30 days unless set) will reach within a week is marked `(cleanup in N days)`, and favorites whose sessions the cleanup already deleted are named once and dropped from the list. Send a message in a session to keep it longer, or raise `cleanupPeriodDays`.
+This project comes first, then the project with the newest message. In a project the newest favorites come first, except that the current session leads. Each shows the date and time of its last message, as your computer's region writes them.
 
-In the Claude Desktop app, only the app itself can switch the conversation, so a favorite picked in the `/favs` pane or with `/favs <number>` opens through the app's `claude://resume` link. That link is not documented and may stop working after an app update; the plugin then copies the resume command instead. The VS Code extension gets the list as text and the copied command.
+- **Search**: type a part of a name, note or folder, and Enter opens the first match. Type a number, and Enter opens the favorite with that number. Filtering does not change the numbers.
+- **Open**: in a terminal, move down to the list with the arrow keys and press Enter, or a digit from 1 to 9. In the Desktop app, click a favorite.
+- **Remove**: in a terminal, select a favorite and press Delete twice. In the Desktop app, press its `remove` twice.
+- **Close**: press Esc.
 
-You can also find favorites in the built-in session picker: open `/resume`, or start with `claude -r`, and type `*`. The picker's search keeps only the sessions whose name contains it. Or start straight with `claude -r "*"`, the quotes keeping your shell from expanding the `*`.
+Where no pane can open, as in the VS Code extension, you get the same list as text. It is shown to you and kept out of what the model reads.
 
-To open the `/favs` pane straight from a shell, run `claude "/favs"`. In Git Bash, run `MSYS_NO_PATHCONV=1 claude "/favs"`. The session it starts in is never saved, since Claude Code writes a session to disk only once a message is sent, so nothing empty is left in `/resume` whichever favorite you pick. A short command for it, in PowerShell's `$PROFILE` or in `~/.bashrc`:
+## Where a favorite opens
+
+| Favorite | Opens |
+| :- | :- |
+| Of this project, in a terminal | In place of the current conversation, as with `/resume`. |
+| Of another project, in Windows Terminal | In a new tab of the same window, already resumed. |
+| Of another project, in any other terminal or in WSL | In a new terminal window, in its folder, with `/resume <id>` typed in: press Enter there. |
+| Any, in the Claude Desktop app | In the app. |
+
+After a favorite of another project opens in a new tab or window, this session ends with `/exit`. To keep it open, turn off the plugin's `close_current` option in `/config`.
+
+In the VS Code extension, when the tab, window or app does not open, and when you pick another project's favorite from a phone or the web over Remote Control, this session stays open and the plugin copies a command to the clipboard instead. Run it in a shell (PowerShell on Windows).
+
+The new window opens through Claude Code's [`claude-cli://` link](https://code.claude.com/docs/en/deep-links), which works once you have sent anything, even `/help`, in an interactive session.
+
+## Favorites in `/resume`
+
+Open `/resume`, or start with `claude -r`, and type `*`. Or start with `claude -r "*"`; the quotes keep your shell from expanding the `*`. Favorites are not pinned to the top, because the picker has no setting for order. One you archived there with Ctrl+E is hidden from the picker but stays in `/favs`.
+
+## `/favs` from a shell
+
+`claude "/favs"` opens the pane straight from a shell, and leaves no empty session in `/resume`. For a short `favs` command, put this in PowerShell's `$PROFILE`:
 
 ```
 function favs { claude "/favs" }
 ```
 
+Or this in `~/.bashrc`, where the variable keeps Git Bash from turning `/favs` into a path:
+
 ```
 alias favs='MSYS_NO_PATHCONV=1 claude "/favs"'
 ```
 
-Renaming keeps a favorite marked. A typed `/rename new name` on a favorite becomes `* new name`, and a `/rename` with no name is refused on a favorite, because a generated name could not carry the prefix. A name changed elsewhere, such as with Ctrl+R in the `/resume` picker, gets its prefix back when you open the session. On a session that is not a favorite, a typed `* ` prefix is dropped, so the `*` search lists only real favorites. A session that already has the prefix but is missing from the list, as after a reinstall, becomes a favorite again when you open it.
+## When a session's name changes
+
+- **`/rename new name`** on a favorite gives `* new name`. A `/rename` with no name is refused there, so give one.
+- **A rename in the `/resume` picker** (Ctrl+R) drops the `* `; it comes back when you open the session.
+- **On a session that is not a favorite**, `/rename` drops a `* ` you type, so `*` finds only real favorites.
+- **A session that has the `* ` but is not in the list**, as after a reinstall, becomes a favorite when you open it.
+- **`/clear`** keeps the old session in favorites. The new one is not a favorite and loses the `* `.
+- **A `--fork-session` copy** keeps the `* ` and becomes a favorite of its own, at the latest when you next open it. A `/branch` is not a favorite.
+
+## Cleanup warnings
+
+Being a favorite does not protect a session from Claude Code's cleanup, which deletes it `cleanupPeriodDays` after its last use, 30 days unless set. In the last week before that, `/favs` marks it `(cleanup in N days)`. To keep it, send a message in it or raise `cleanupPeriodDays`. Favorites whose sessions are already deleted are named once and dropped from the list.
+
+A session last used in the Desktop app has no mark, because the cleanup keeps it, unless `desktopSessionCleanupPeriodDays`, an organization's own `cleanupPeriodDays` or the HIPAA configuration limits it too.
 
 ## Install
 
@@ -63,9 +102,9 @@ Add the marketplace first, then install the plugin from it:
 
 </details>
 
-Requires Claude Code 2.1.333 or later; on the stable update channel, that arrives later than on the default one. Built for Windows, macOS, Linux and WSL; so far tested live on Windows, and the automated tests run on Windows, macOS and Linux. Mods must be allowed: they are off under `disableAllHooks`, `--safe-mode`, `--bare`, or an organization's `allowManagedModsOnly`.
+Requires Claude Code 2.1.333 or later. Built for Windows, macOS, Linux and WSL, with automated tests on the first three; tried live only on Windows so far. Mods must be allowed: they are off under `disableAllHooks`, `--safe-mode`, `--bare`, or an organization's `allowManagedModsOnly` or `allowManagedHooksOnly`.
 
-The install may report that one option is not set yet: that is `close_current`, which already defaults to on, so nothing needs configuring.
+If the install reports that one option is not set yet, ignore it: that is `close_current`, which is on by default.
 
 ## Update
 
@@ -81,19 +120,20 @@ Or open `/plugin`, select the `session-favorites` marketplace on the **Marketpla
 
 The plugin is a mod: code that Claude Code runs in its own process. Everything it does is listed here.
 
-- **Reads the session's name where `/resume` reads it.** To add or remove the prefix and to list favorites, it reads the last and the first 64 KiB of a favorite's transcript in `~/.claude/projects/` and the `custom-title.json` that `/rename` writes beside it, and takes the name records (`custom-title`, else the generated `ai-title`). It reads nothing else from the conversation and stores nothing from it.
-- **Renames sessions through the built-in `/rename`**, and adjusts the name you type in `/rename` as described above. A `/rename` line appears in the conversation when the plugin renames.
-- **Opens a favorite only when you pick one**: in place through the mods API that `/resume` uses, or by opening a `claude-cli://` or `claude://resume` link with the operating system's own handler. To open a link it runs one command: `Start-Process` in `powershell.exe` on Windows, with the link in the `SESSION_FAVORITES_URL` environment variable, `open` on macOS, and `xdg-open` on Linux and WSL. In Windows Terminal (where `WT_SESSION` is set, and `TERM_PROGRAM` is not `vscode`) it runs `wt.exe -w 0 new-tab -d <folder> cmd /d /c "set NoDefaultCurrentDirectoryInExePath=1&& claude --resume <id>"` instead: through `cmd` so that an npm install's `claude.cmd` is found too, and with that variable so that `cmd` does not run a `claude.cmd` lying in the favorite's folder. Otherwise it copies a resume command to the clipboard.
-- **Ends the current session with `/exit`** once a favorite of another project has opened in a new tab or window, as opening one of this project replaces the conversation. The `close_current` option in `/config` turns this off.
-- **Stores the favorites list** (session id, transcript path, session name, folder and your note) in the plugin's own store under the Claude Code configuration directory. `/favs` drops a favorite whose session file is not there, as `/resume` lists only sessions on disk; a file it is refused access to keeps its favorite, and so does one found under the same project folder name after the Claude Code configuration folder was moved.
-- **Leaves Claude Code's session cleanup alone.** A favorite is deleted after `cleanupPeriodDays` like any other session; the plugin reads that setting and the transcript's file time only to warn you.
-- **Makes no network requests.**
+- **Reads session names** where `/resume` reads them: in the first and last 64 KiB of a transcript in `~/.claude/projects/`, and in the `custom-title.json` beside it. It does so for every session you open, favorite or not, for the session you run `/fav` or `/unfav` in, after each turn of a favorite that has no name yet, when a favorite moves with `/cd`, and for every favorite when it lists them.
+- **Reads when a favorite's last message was sent and by which app**, when it lists them, from the last 64 KiB, or 256 KiB if those hold no message. If there is none there either, the date shown is the file's own.
+- **Reads the cleanup settings and each favorite's file time** for the cleanup warning, and changes neither.
+- **Stores the favorites list** in the plugin's own store under the Claude Code configuration directory: session id, transcript path, session name, folder and your note. A session you take out of favorites leaves only its id there, marked as removed, until you open it with its `* ` gone. A favorite whose session file is gone is dropped, unless the session has no name yet. One whose file cannot be read stays, and so does one whose file is found in a moved or copied configuration folder.
+- **Renames sessions through the built-in `/rename`**, which adds a `/rename` line to the conversation, and changes the name given to `/rename` as described above.
+- **Opens a favorite only when you pick one**: in place, as `/resume` does, or with one command. In Windows Terminal, which it knows by the `WT_SESSION` and `TERM_PROGRAM` variables, that is `wt.exe`, whose new tab runs `claude --resume <id>` through `cmd`. Elsewhere it opens a `claude-cli://` or `claude://resume` link with `powershell.exe` on Windows, `open` on macOS and `xdg-open` on Linux and WSL.
+- **Copies a command to the clipboard** when it cannot open a favorite: `claude --resume <id>`, after a change to the favorite's folder if that still exists.
+- **Ends the current session with `/exit`** after it opens another project's favorite in a new tab or window, unless `close_current` is off.
+- **Makes no network requests**, though Claude Code itself sends a new session name to claude.ai while Remote Control is connected.
 
 ## Limits
 
-- Favorites are not pinned to the top of `/resume`: the picker sorts by the time of the last message and has no setting for order. Type `*` to list them.
-- The transcript name records are Claude Code internals, not a documented interface, and a future version may change them.
-- Opening another project's favorite counts as done once Windows Terminal or the link handler accepts it, before Claude Code has started there; if the new tab or window then fails, this session has still ended with `/exit` (open it again with `/resume`). Turn `close_current` off in `/config` if that happens to you.
+- The transcript records it reads and the Desktop app's `claude://resume` link are not documented, and an update may break them. If the link stops working, the plugin copies the command instead.
+- Another project's favorite counts as opened once Windows Terminal or the link handler accepts it. If the new tab or window then fails, this session has still ended: open it again with `/resume`, and turn `close_current` off if that happens to you.
 
 ## Develop
 
